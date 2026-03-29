@@ -1,811 +1,863 @@
-// core visual config
+// ============================================================
+//  PSYCHEDELIC AUDIO VISUALIZER  —  upgraded visual engine
+// ============================================================
+
+"use strict";
+
+// ── canvas resolution ──────────────────────────────────────
 let SCREEN_W = 1280;
 let SCREEN_H = 720;
 
-const GRID_W = 300;
+// offscreen grid we render every pixel into
+const GRID_W = 320;
 const GRID_H = 200;
 
-const FFT_SIZE = 2048;
-const AUDIO_SMOOTHING = 0.9;
-const BASS_PULSE_SMOOTHING = 0.7;
+// ── audio analyser constants ───────────────────────────────
+const FFT_SIZE        = 2048;
+const AUDIO_SMOOTHING = 0.82;          // slightly faster than before
+const PULSE_SMOOTH    = 0.62;
 
-// simple color palette presets
+// ── palette definitions ────────────────────────────────────
 const PALETTES = [
-  {
-    name: "Psychedelic Bloom",
-    hueOffset: 0.0,
-    hueShiftScale: 2.0,
-    satPower: 1.9,
-    valBoost: 0.22
-  },
-  {
-    name: "Xbox Classic",
-    hueOffset: 0.60,
-    hueShiftScale: 1.0,
-    satPower: 1.0,
-    valBoost: 0.0
-  },
-  {
-    name: "Deep Ocean",
-    hueOffset: 0.55,
-    hueShiftScale: 0.8,
-    satPower: 1.25,
-    valBoost: -0.05
-  },
-  {
-    name: "Neon Arcade",
-    hueOffset: 0.80,
-    hueShiftScale: 1.5,
-    satPower: 1.7,
-    valBoost: 0.18
-  },
-  {
-    name: "Hyper Sunset",
-    hueOffset: 0.05,
-    hueShiftScale: 1.8,
-    satPower: 2.0,
-    valBoost: 0.25
-  },
-  {
-    name: "Cryo Aurora",
-    hueOffset: 0.45,
-    hueShiftScale: 1.4,
-    satPower: 1.6,
-    valBoost: 0.15
-  }
+  { name:"Psychedelic Bloom", hueOffset:0.00, hueShiftScale:2.2, satPower:1.7, valBoost:0.28 },
+  { name:"Xbox Classic",      hueOffset:0.60, hueShiftScale:1.0, satPower:1.0, valBoost:0.00 },
+  { name:"Deep Ocean",        hueOffset:0.55, hueShiftScale:0.9, satPower:1.3, valBoost:-0.05 },
+  { name:"Neon Arcade",       hueOffset:0.80, hueShiftScale:1.6, satPower:1.8, valBoost:0.22 },
+  { name:"Hyper Sunset",      hueOffset:0.05, hueShiftScale:2.0, satPower:2.1, valBoost:0.30 },
+  { name:"Cryo Aurora",       hueOffset:0.45, hueShiftScale:1.5, satPower:1.7, valBoost:0.18 },
+  { name:"Acid Chrome",       hueOffset:0.15, hueShiftScale:2.5, satPower:2.3, valBoost:0.35 },
+  { name:"Plasma Void",       hueOffset:0.70, hueShiftScale:1.8, satPower:2.0, valBoost:0.20 },
 ];
 
-const PALETTE_FADE_TIME = 6.0;
-const AUTO_PALETTE_MIN_INTERVAL = 18.0;
-const AUTO_PALETTE_ENERGY_THRESHOLD = 3.0;
+const PALETTE_FADE_TIME          = 4.0;
+const AUTO_PALETTE_MIN_INTERVAL  = 16.0;
+const AUTO_PALETTE_ENERGY_THRESH = 2.8;
 
-let currentPaletteIndex = 0;
+let currentPaletteIndex  = 0;
 let previousPaletteIndex = 0;
-let paletteBlend = 1.0;
-let autoPaletteTimer = 0.0;
-let currentPalette = PALETTES[0];
+let paletteBlend         = 1.0;
+let autoPaletteTimer     = 0.0;
+let currentPalette       = PALETTES[0];
 
-const KALEIDO_BASE_SEGMENTS = 8;
-const KALEIDO_MIN_SEGMENTS = 6;
-const KALEIDO_MAX_SEGMENTS = 24;
+// ── kaleidoscope config ────────────────────────────────────
+const KALEIDO_BASE = 8;
+const KALEIDO_MIN  = 6;
+const KALEIDO_MAX  = 28;
 
-// canvas bits
+// ── canvas setup ───────────────────────────────────────────
 const mainCanvas = document.getElementById("mainCanvas");
-const mainCtx = mainCanvas.getContext("2d");
+const mainCtx    = mainCanvas.getContext("2d");
 
-const gridCanvas = document.createElement("canvas");
-gridCanvas.width = GRID_W;
-gridCanvas.height = GRID_H;
-const gridCtx = gridCanvas.getContext("2d");
-
+// offscreen low-res pixel buffer
+const gridCanvas    = document.createElement("canvas");
+gridCanvas.width    = GRID_W;
+gridCanvas.height   = GRID_H;
+const gridCtx       = gridCanvas.getContext("2d");
 const gridImageData = gridCtx.createImageData(GRID_W, GRID_H);
-const gridPixels = gridImageData.data;
+const gridPixels    = gridImageData.data;
+
+// second canvas for bloom compositing
+const bloomCanvas   = document.createElement("canvas");
+const bloomCtx      = bloomCanvas.getContext("2d");
 
 function resizeCanvas() {
   const dpr = window.devicePixelRatio || 1;
+  const w   = window.innerWidth  || SCREEN_W;
+  const h   = window.innerHeight || SCREEN_H;
 
-  const width = window.innerWidth || SCREEN_W;
-  const height = window.innerHeight || SCREEN_H;
-
-  mainCanvas.style.width = width + "px";
-  mainCanvas.style.height = height + "px";
-
-  mainCanvas.width = width * dpr;
-  mainCanvas.height = height * dpr;
-
+  mainCanvas.style.width  = w + "px";
+  mainCanvas.style.height = h + "px";
+  mainCanvas.width        = w * dpr;
+  mainCanvas.height       = h * dpr;
   mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  SCREEN_W = width;
-  SCREEN_H = height;
+  bloomCanvas.width  = w;
+  bloomCanvas.height = h;
+
+  SCREEN_W = w;
+  SCREEN_H = h;
 }
 
 resizeCanvas();
 window.addEventListener("resize", resizeCanvas);
 
-// precomputed polar grid
-const X = new Float32Array(GRID_W * GRID_H);
-const Y = new Float32Array(GRID_W * GRID_H);
-const R = new Float32Array(GRID_W * GRID_H);
-const Theta = new Float32Array(GRID_W * GRID_H);
-const ThetaSin = new Float32Array(GRID_W * GRID_H);
-const ThetaCos = new Float32Array(GRID_W * GRID_H);
+// ── precomputed polar grid ─────────────────────────────────
+const GX    = new Float32Array(GRID_W * GRID_H);
+const GY    = new Float32Array(GRID_W * GRID_H);
+const GR    = new Float32Array(GRID_W * GRID_H);
+const GTheta    = new Float32Array(GRID_W * GRID_H);
+const GThetaSin = new Float32Array(GRID_W * GRID_H);
+const GThetaCos = new Float32Array(GRID_W * GRID_H);
 
 (function initGrid() {
-  const xMin = -1.5, xMax = 1.5;
+  const xMin = -1.6, xMax = 1.6;
   const yMin = -1.0, yMax = 1.0;
-
   for (let j = 0; j < GRID_H; j++) {
-    const yVal = yMin + (yMax - yMin) * (j / (GRID_H - 1));
+    const yv = yMin + (yMax - yMin) * (j / (GRID_H - 1));
     for (let i = 0; i < GRID_W; i++) {
-      const xVal = xMin + (xMax - xMin) * (i / (GRID_W - 1));
+      const xv  = xMin + (xMax - xMin) * (i / (GRID_W - 1));
       const idx = j * GRID_W + i;
-
-      X[idx] = xVal;
-      Y[idx] = yVal;
-
-      const r = Math.sqrt(xVal * xVal + yVal * yVal);
-      const th = Math.atan2(yVal, xVal);
-
-      R[idx] = r;
-      Theta[idx] = th;
-      ThetaSin[idx] = Math.sin(th);
-      ThetaCos[idx] = Math.cos(th);
+      GX[idx]       = xv;
+      GY[idx]       = yv;
+      const r       = Math.sqrt(xv * xv + yv * yv);
+      const th      = Math.atan2(yv, xv);
+      GR[idx]       = r;
+      GTheta[idx]   = th;
+      GThetaSin[idx] = Math.sin(th);
+      GThetaCos[idx] = Math.cos(th);
     }
   }
 })();
 
-// audio state
-let audioCtx = null;
-let analyser = null;
-let timeDomainData = null;
-let freqData = null;
+// ── audio state ────────────────────────────────────────────
+let audioCtx = null, analyser = null;
+let timeDomainData = null, freqData = null;
+let sampleRate = 44100;
 
-let sampleRate = 76000;
+let freqs        = null;
+let subBassMask  = null, bassMask  = null;
+let midBassMask  = null, midMask   = null;
+let trebleMask   = null, airMask   = null;
 
-let freqs = null;
-let subBassMask = null;
-let bassMask = null;
-let midBassMask = null;
-let midMask = null;
-let trebleMask = null;
+let audioVolume    = 0, subBassEnergy = 0, bassEnergy   = 0;
+let midBassEnergy  = 0, midEnergy     = 0, trebleEnergy = 0;
+let airEnergy      = 0, spectralCentroid = 0;
 
-let audioVolume = 0.0;
-let subBassEnergy = 0.0;
-let bassEnergy = 0.0;
-let midBassEnergy = 0.0;
-let midEnergy = 0.0;
-let trebleEnergy = 0.0;
-let spectralCentroid = 0.0;
+let bassPulse       = 0, prevBassPulse    = 0;
+let subBassPulse    = 0, prevSubBassPulse = 0;
+let lastBlockTime   = performance.now();
 
-let bassPulse = 0.0;
-let prevBassPulse = 0.0;
-let subBassPulse = 0.0;
-let prevSubBassPulse = 0.0;
+// transient / onset tracking
+let lastSubBassOnsetScaled = 0;
+let lastBassOnsetScaled    = 0;
 
-let lastBlockTime = performance.now();
+// beat model
+let beatEnergy    = 0, prevBeatEnergy = 0;
+let beatTrigger   = 0, beatPhase      = 0;
+let beatTempo     = 2.0, beatInterval = 0.5;
+let lastBeatTime  = performance.now();
 
-let lastSubBassOnsetScaled = 0.0;
-let lastBassOnsetScaled = 0.0;
+// ── visual phases ──────────────────────────────────────────
+let phaseRadial  = 0, phaseAngular = 0, phaseRipple = 0;
+let phaseHue     = 0, phasePulse   = 0, phaseWarp   = 0;
+let phaseTunnel  = 0, phaseSpiral  = 0, phaseChrome = 0;
 
-// tiny beat model for the overlay
-let beatEnergy = 0.0;
-let prevBeatEnergy = 0.0;
-let beatTrigger = 0.0;
-let beatPhase = 0.0;
-let beatTempo = 2.0;
-let beatInterval = 0.5;
-let lastBeatTime = performance.now();
-
-// visual phases that keep drifting
-let phaseRadial = 0.0;
-let phaseAngular = 0.0;
-let phaseRipple = 0.0;
-let phaseHue = 0.0;
-let phasePulse = 0.0;
-let phaseWarp = 0.0;
-
-const volumeHistory = new Float32Array(7);
-const bassHistory = new Float32Array(7);
-let historyIndex = 0;
-
-const dtHistory = new Float32Array(7);
-dtHistory.fill(1.0 / 60.0);
-let dtIndex = 0;
-
-function lerp(a, b, t) {
-  return a + (b - a) * t;
+// ── shockwave pool ─────────────────────────────────────────
+const MAX_SHOCKWAVES = 12;
+const shockwaves = [];
+for (let i = 0; i < MAX_SHOCKWAVES; i++) {
+  shockwaves.push({ active:false, r:0, speed:0, alpha:0, hue:0, width:0 });
 }
 
-function getActivePalette() {
-  const base = PALETTES[previousPaletteIndex];
-  const target = PALETTES[currentPaletteIndex];
-  const t = paletteBlend;
+function spawnShockwave(strength, hue) {
+  for (let i = 0; i < MAX_SHOCKWAVES; i++) {
+    const sw = shockwaves[i];
+    if (!sw.active) {
+      sw.active = true;
+      sw.r      = 0.02;
+      sw.speed  = 0.55 + strength * 0.55;
+      sw.alpha  = Math.min(0.85 + strength * 0.15, 1.0);
+      sw.hue    = hue;
+      sw.width  = 0.012 + strength * 0.018;
+      return;
+    }
+  }
+  // no slot free — overwrite oldest (index 0 in circular sense)
+  const sw   = shockwaves[0];
+  sw.active  = true; sw.r = 0.02;
+  sw.speed   = 0.55 + strength * 0.55;
+  sw.alpha   = Math.min(0.85 + strength * 0.15, 1.0);
+  sw.hue     = hue; sw.width = 0.012 + strength * 0.018;
+}
 
+// ── rolling history helpers ────────────────────────────────
+const volumeHistory = new Float32Array(8);
+const bassHistory   = new Float32Array(8);
+let historyIndex    = 0;
+
+const dtHistory = new Float32Array(8);
+dtHistory.fill(1 / 60);
+let dtIndex = 0;
+
+// ── util ───────────────────────────────────────────────────
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+function hsvToRgb(h, s, v) {
+  const i   = Math.floor(h * 6);
+  const f   = h * 6 - i;
+  const p   = v * (1 - s);
+  const q   = v * (1 - f * s);
+  const t   = v * (1 - (1 - f) * s);
+  const m   = ((i % 6) + 6) % 6;
+  let r, g, b;
+  switch (m) {
+    case 0: r=v; g=t; b=p; break;
+    case 1: r=q; g=v; b=p; break;
+    case 2: r=p; g=v; b=t; break;
+    case 3: r=p; g=q; b=v; break;
+    case 4: r=t; g=p; b=v; break;
+    case 5: r=v; g=p; b=q; break;
+  }
+  return [r, g, b];
+}
+
+// ── palette blending ───────────────────────────────────────
+function getActivePalette() {
+  const a = PALETTES[previousPaletteIndex];
+  const b = PALETTES[currentPaletteIndex];
+  const t = paletteBlend;
   return {
-    hueOffset: lerp(base.hueOffset, target.hueOffset, t),
-    hueShiftScale: lerp(base.hueShiftScale, target.hueShiftScale, t),
-    satPower: lerp(base.satPower, target.satPower, t),
-    valBoost: lerp(base.valBoost, target.valBoost, t)
+    hueOffset:     lerp(a.hueOffset,     b.hueOffset,     t),
+    hueShiftScale: lerp(a.hueShiftScale, b.hueShiftScale, t),
+    satPower:      lerp(a.satPower,      b.satPower,      t),
+    valBoost:      lerp(a.valBoost,      b.valBoost,      t),
   };
 }
 
 function startPaletteTransition(newIndex) {
   if (newIndex === currentPaletteIndex) return;
   previousPaletteIndex = currentPaletteIndex;
-  currentPaletteIndex = newIndex;
-  currentPalette = PALETTES[currentPaletteIndex];
-  paletteBlend = 0.0;
+  currentPaletteIndex  = newIndex;
+  currentPalette       = PALETTES[newIndex];
+  paletteBlend         = 0.0;
 }
 
-function hsvToRgb(h, s, v) {
-  const i = Math.floor(h * 6.0);
-  const f = h * 6.0 - i;
-  const p = v * (1.0 - s);
-  const q = v * (1.0 - f * s);
-  const t = v * (1.0 - (1.0 - f) * s);
-
-  const iMod = ((i % 6) + 6) % 6;
-
-  let r, g, b;
-  switch (iMod) {
-    case 0: r = v; g = t; b = p; break;
-    case 1: r = q; g = v; b = p; break;
-    case 2: r = p; g = v; b = t; break;
-    case 3: r = p; g = q; b = v; break;
-    case 4: r = t; g = p; b = v; break;
-    case 5: r = v; g = p; b = q; break;
-  }
-  return [r, g, b];
-}
-
-// builds the masks for frequency bands
+// ── FFT band mask builder ──────────────────────────────────
 function initFftHelpers() {
-  const binCount = analyser.frequencyBinCount;
+  const bins = analyser.frequencyBinCount;
   sampleRate = audioCtx.sampleRate;
+  freqs = new Float32Array(bins);
+  for (let i = 0; i < bins; i++) freqs[i] = i * sampleRate / (2 * bins);
 
-  freqs = new Float32Array(binCount);
-  for (let i = 0; i < binCount; i++) {
-    freqs[i] = i * sampleRate / (2 * binCount);
+  function mask(lo, hi) {
+    const m = new Uint8Array(bins);
+    for (let i = 0; i < bins; i++) if (freqs[i] >= lo && freqs[i] < hi) m[i] = 1;
+    return m;
   }
-
-  function makeMask(low, high) {
-    const mask = new Uint8Array(binCount);
-    for (let i = 0; i < binCount; i++) {
-      const f = freqs[i];
-      if (f >= low && f < high) mask[i] = 1;
-    }
-    return mask;
-  }
-
-  subBassMask = makeMask(20, 60);
-  bassMask = makeMask(60, 120);
-  midBassMask = makeMask(120, 250);
-  midMask = makeMask(250, 2000);
-  trebleMask = makeMask(2000, 16000);
+  subBassMask = mask(20,   60);
+  bassMask    = mask(60,  120);
+  midBassMask = mask(120, 250);
+  midMask     = mask(250, 2000);
+  trebleMask  = mask(2000,10000);
+  airMask     = mask(10000,20000);
 }
 
-// sets up microphone or loopback input
+// ── audio init ─────────────────────────────────────────────
 async function initAudio(deviceId) {
   audioCtx = new (window.AudioContext || window.webkitAudioContext)();
   analyser = audioCtx.createAnalyser();
-  analyser.fftSize = FFT_SIZE;
+  analyser.fftSize               = FFT_SIZE;
   analyser.smoothingTimeConstant = AUDIO_SMOOTHING;
 
-  const constraints = {
+  const stream = await navigator.mediaDevices.getUserMedia({
     audio: {
-      deviceId: deviceId ? { exact: deviceId } : undefined,
-      echoCancellation: false,
-      noiseSuppression: false,
-      autoGainControl: false
+      deviceId:          deviceId ? { exact: deviceId } : undefined,
+      echoCancellation:  false,
+      noiseSuppression:  false,
+      autoGainControl:   false,
     }
-  };
-
-  const stream = await navigator.mediaDevices.getUserMedia(constraints);
-  const source = audioCtx.createMediaStreamSource(stream);
-  source.connect(analyser);
+  });
+  const src = audioCtx.createMediaStreamSource(stream);
+  src.connect(analyser);
 
   timeDomainData = new Float32Array(analyser.fftSize);
-  freqData = new Uint8Array(analyser.frequencyBinCount);
-
+  freqData       = new Uint8Array(analyser.frequencyBinCount);
   initFftHelpers();
 }
 
-// turns raw audio into higher level features
+// ── audio feature extraction ───────────────────────────────
 function updateAudioFeatures() {
   if (!analyser) return;
 
   analyser.getFloatTimeDomainData(timeDomainData);
   analyser.getByteFrequencyData(freqData);
 
-  let sum = 0.0;
+  // RMS volume
+  let sumSq = 0;
   for (let i = 0; i < timeDomainData.length; i++) {
-    const v = timeDomainData[i];
-    sum += v * v;
+    const v = timeDomainData[i]; sumSq += v * v;
   }
-  const volInstant = Math.sqrt(sum / timeDomainData.length) + 1e-8;
+  const volInstant = Math.sqrt(sumSq / timeDomainData.length) + 1e-8;
 
-  const binCount = freqData.length;
-  const mag = freqData;
-
+  const bins = freqData.length;
   function bandEnergy(mask) {
-    let s = 0.0;
-    let c = 0;
-    for (let i = 0; i < binCount; i++) {
-      if (mask[i]) {
-        s += mag[i];
-        c++;
-      }
-    }
-    return c > 0 ? s / c : 0.0;
+    let s = 0, c = 0;
+    for (let i = 0; i < bins; i++) if (mask[i]) { s += freqData[i]; c++; }
+    return c > 0 ? s / c : 0;
   }
 
-  const subBassVal = bandEnergy(subBassMask);
-  const bassVal = bandEnergy(bassMask);
-  const midBassVal = bandEnergy(midBassMask);
-  const midVal = bandEnergy(midMask);
-  const trebVal = bandEnergy(trebleMask);
+  const subBassVal  = bandEnergy(subBassMask);
+  const bassVal     = bandEnergy(bassMask);
+  const midBassVal  = bandEnergy(midBassMask);
+  const midVal      = bandEnergy(midMask);
+  const trebVal     = bandEnergy(trebleMask);
+  const airVal      = bandEnergy(airMask);
 
-  let magSum = 0.0;
-  let weightedSum = 0.0;
-  for (let i = 0; i < binCount; i++) {
-    const m = mag[i];
-    magSum += m;
-    weightedSum += freqs[i] * m;
-  }
-  const centroid = magSum > 0 ? (weightedSum / magSum) : 0.0;
+  let magSum = 0, weightedSum = 0;
+  for (let i = 0; i < bins; i++) { magSum += freqData[i]; weightedSum += freqs[i] * freqData[i]; }
+  const centroid = magSum > 0 ? weightedSum / magSum : 0;
 
-  const sBg = AUDIO_SMOOTHING;
-  audioVolume = sBg * audioVolume + (1.0 - sBg) * volInstant;
-  subBassEnergy = sBg * subBassEnergy + (1.0 - sBg) * subBassVal;
-  bassEnergy = sBg * bassEnergy + (1.0 - sBg) * bassVal;
-  midBassEnergy = sBg * midBassEnergy + (1.0 - sBg) * midBassVal;
-  midEnergy = sBg * midEnergy + (1.0 - sBg) * midVal;
-  trebleEnergy = sBg * trebleEnergy + (1.0 - sBg) * trebVal;
-  spectralCentroid = sBg * spectralCentroid + (1.0 - sBg) * centroid;
+  const s = AUDIO_SMOOTHING;
+  audioVolume      = s * audioVolume      + (1 - s) * volInstant;
+  subBassEnergy    = s * subBassEnergy    + (1 - s) * subBassVal;
+  bassEnergy       = s * bassEnergy       + (1 - s) * bassVal;
+  midBassEnergy    = s * midBassEnergy    + (1 - s) * midBassVal;
+  midEnergy        = s * midEnergy        + (1 - s) * midVal;
+  trebleEnergy     = s * trebleEnergy     + (1 - s) * trebVal;
+  airEnergy        = s * airEnergy        + (1 - s) * airVal;
+  spectralCentroid = s * spectralCentroid + (1 - s) * centroid;
 
-  const sPulse = BASS_PULSE_SMOOTHING;
-  prevBassPulse = bassPulse;
+  // pulse trackers (faster smoothing for onset detection)
+  prevBassPulse    = bassPulse;
   prevSubBassPulse = subBassPulse;
-
-  bassPulse = sPulse * bassPulse + (1.0 - sPulse) * (bassVal + midBassVal * 0.5);
-  subBassPulse = sPulse * subBassPulse + (1.0 - sPulse) * subBassVal;
+  bassPulse    = PULSE_SMOOTH * bassPulse    + (1 - PULSE_SMOOTH) * (bassVal + midBassVal * 0.5);
+  subBassPulse = PULSE_SMOOTH * subBassPulse + (1 - PULSE_SMOOTH) * subBassVal;
 
   lastBlockTime = performance.now();
 
-  const subBassOnset = Math.max(0.0, subBassPulse - prevSubBassPulse);
-  const bassOnset = Math.max(0.0, bassPulse - prevBassPulse);
+  const subOnset = Math.max(0, subBassPulse - prevSubBassPulse);
+  const bassOnset = Math.max(0, bassPulse   - prevBassPulse);
+  lastSubBassOnsetScaled = Math.min(subOnset  * 0.55, 9);
+  lastBassOnsetScaled    = Math.min(bassOnset * 0.45, 7);
 
-  const subBassOnsetScaled = Math.min(subBassOnset * 0.55, 9.0);
-  const bassOnsetScaled = Math.min(bassOnset * 0.45, 7.0);
-
-  lastSubBassOnsetScaled = subBassOnsetScaled;
-  lastBassOnsetScaled = bassOnsetScaled;
-
-  const rawBeatEnergy = subBassOnsetScaled * 1.2 + bassOnsetScaled;
-  const now = performance.now();
-  const energyRise = rawBeatEnergy - prevBeatEnergy;
-
-  const beatEnergyThreshold = 0.9;
-  const beatRiseThreshold = 0.18;
-  const isBeat =
-    rawBeatEnergy > beatEnergyThreshold &&
-    energyRise > beatRiseThreshold;
+  // beat detection
+  const rawBeat    = lastSubBassOnsetScaled * 1.2 + lastBassOnsetScaled;
+  const energyRise = rawBeat - prevBeatEnergy;
+  const now        = performance.now();
+  const isBeat     = rawBeat > 0.9 && energyRise > 0.18;
 
   if (isBeat) {
-    const intervalSec = (now - lastBeatTime) / 1000.0;
-    if (intervalSec > 0.18 && intervalSec < 1.5) {
-      beatInterval = 0.8 * beatInterval + 0.2 * intervalSec;
-      beatTempo = 1.0 / beatInterval;
+    const ivl = (now - lastBeatTime) / 1000;
+    if (ivl > 0.18 && ivl < 1.5) {
+      beatInterval = 0.78 * beatInterval + 0.22 * ivl;
+      beatTempo    = 1 / beatInterval;
     }
     lastBeatTime = now;
-    beatTrigger = Math.min(1.0, beatTrigger + 0.8);
+
+    // spawn a shockwave on each beat
+    const hueNow = (phaseHue * 0.03 + (getActivePalette()).hueOffset) % 1;
+    spawnShockwave(Math.min(rawBeat / 6, 1.0), hueNow);
+
+    beatTrigger = Math.min(1.0, beatTrigger + 0.9);
   }
 
-  beatTrigger *= 0.92;
-  prevBeatEnergy = rawBeatEnergy;
-  beatEnergy = rawBeatEnergy;
+  beatTrigger  *= 0.90;
+  prevBeatEnergy = rawBeat;
+  beatEnergy     = rawBeat;
 }
 
-// this is the main visual core
+// ── main render ────────────────────────────────────────────
 function renderFrame(dt) {
+
+  // ── rolling averages ──────────────────────────────────
   volumeHistory[historyIndex] = audioVolume;
-  bassHistory[historyIndex] = subBassEnergy;
+  bassHistory[historyIndex]   = subBassEnergy;
   historyIndex = (historyIndex + 1) % volumeHistory.length;
 
-  let smoothVolume = 0.0;
-  let smoothSubBass = 0.0;
+  let smoothVol = 0, smoothSub = 0;
   for (let i = 0; i < volumeHistory.length; i++) {
-    smoothVolume += volumeHistory[i];
-    smoothSubBass += bassHistory[i];
+    smoothVol += volumeHistory[i]; smoothSub += bassHistory[i];
   }
-  smoothVolume /= volumeHistory.length;
-  smoothSubBass /= bassHistory.length;
+  smoothVol /= volumeHistory.length;
+  smoothSub /= bassHistory.length;
 
-  const vol = Math.min(Math.max(smoothVolume * 130.0, 0.0), 6.0);
-  const subBass = Math.min(Math.max(smoothSubBass * 0.9, 0.0), 10.0);
-  const bass = Math.min(Math.max(bassEnergy * 0.7, 0.0), 9.0);
-  const midBass = Math.min(Math.max(midBassEnergy * 0.45, 0.0), 8.0);
-  const mids = Math.min(Math.max(midEnergy * 0.4, 0.0), 8.0);
-  const treb = Math.min(Math.max(trebleEnergy * 0.35, 0.0), 8.0);
+  // ── normalised feature set ─────────────────────────────
+  const vol     = Math.min(smoothVol   * 140, 6.0);
+  const subBass = Math.min(smoothSub   * 0.92, 10.0);
+  const bass    = Math.min(bassEnergy  * 0.72, 9.0);
+  const midBass = Math.min(midBassEnergy * 0.48, 8.0);
+  const mids    = Math.min(midEnergy   * 0.42, 8.0);
+  const treb    = Math.min(trebleEnergy * 0.37, 8.0);
+  const air     = Math.min(airEnergy   * 0.30, 6.0);
 
-  const centNorm = Math.min(Math.max((spectralCentroid - 200.0) / (8000.0 - 200.0), 0.0), 1.0);
+  const centNorm = Math.min(Math.max((spectralCentroid - 200) / (9000 - 200), 0), 1);
+  const drumCont = Math.min(bass + midBass * 0.8, 10);
 
-  const drumContinuous = Math.min(bass + midBass * 0.8, 10.0);
-
-  const minTempo = 0.7;
-  const maxTempo = 4.0;
-  const tempo = Math.max(minTempo, Math.min(beatTempo || 2.0, maxTempo));
+  // ── tempo / beat phase ──────────────────────────────────
+  const tempo = Math.max(0.7, Math.min(beatTempo || 2.0, 4.5));
   beatPhase += tempo * dt;
-  if (beatPhase > 1.0) beatPhase -= Math.floor(beatPhase);
-
-  const beatWave = 0.5 + 0.5 * Math.sin(beatPhase * Math.PI * 2.0);
+  if (beatPhase > 1) beatPhase -= Math.floor(beatPhase);
+  const beatWave        = 0.5 + 0.5 * Math.sin(beatPhase * Math.PI * 2);
   const beatVisualPulse = beatWave * (0.35 + 0.65 * beatTrigger);
 
+  // ── auto palette ────────────────────────────────────────
   autoPaletteTimer += dt;
-  const paletteEnergy = vol + mids + treb;
-  if (autoPaletteTimer > AUTO_PALETTE_MIN_INTERVAL && paletteEnergy > AUTO_PALETTE_ENERGY_THRESHOLD) {
-    const nextIndex = (currentPaletteIndex + 1) % PALETTES.length;
-    startPaletteTransition(nextIndex);
-    autoPaletteTimer = 0.0;
+  if (autoPaletteTimer > AUTO_PALETTE_MIN_INTERVAL &&
+      (vol + mids + treb) > AUTO_PALETTE_ENERGY_THRESH) {
+    startPaletteTransition((currentPaletteIndex + 1) % PALETTES.length);
+    autoPaletteTimer = 0;
   }
-
-  if (paletteBlend < 1.0) {
-    paletteBlend = Math.min(1.0, paletteBlend + dt / PALETTE_FADE_TIME);
+  // fast flash palette on a very strong beat
+  if (beatTrigger > 0.88 && Math.random() < 0.04) {
+    startPaletteTransition(Math.floor(Math.random() * PALETTES.length));
+    autoPaletteTimer = 0;
   }
+  if (paletteBlend < 1) paletteBlend = Math.min(1, paletteBlend + dt / PALETTE_FADE_TIME);
 
-  const activePalette = getActivePalette();
-  const paletteHueOffset = activePalette.hueOffset;
-  const paletteHueShiftScale = activePalette.hueShiftScale;
-  const paletteSatPower = activePalette.satPower;
-  const paletteValBoost = activePalette.valBoost;
+  const AP = getActivePalette();
 
-  const zoomBase = 1.0 + subBass * 0.03 + beatVisualPulse * 0.25;
-  const zoomSwing = 0.12 * Math.sin(phasePulse * 1.5);
-  const zoom = zoomBase + zoomSwing;
+  // ── advance phases ───────────────────────────────────────
+  const radialSpeed  = 0.28 + vol * 0.30;
+  const angularSpeed = 0.20 + mids * 0.18;
+  const rippleSpeed  = 0.40 + treb * 0.28;
+  const hueSpeed     = 0.20 + centNorm * 0.35 + vol * 0.20;
+  const warpSpeed    = 0.28 + drumCont * 0.035;
+  const tunnelSpeed  = 0.35 + subBass * 0.12 + beatTrigger * 0.40;
+  const spiralSpeed  = 0.15 + mids * 0.06 + treb * 0.04;
+  const chromeSpeed  = 0.50 + air * 0.15 + treb * 0.10;
 
-  const radialFreq = 2.6 + subBass * 0.35 + bass * 0.22;
-  const angularFreq = 1.7 + mids * 0.22;
-  const rippleFreq = 4.4 + treb * 0.65;
-
-  const radialSpeed = 0.26 + vol * 0.26;
-  const angularSpeed = 0.19 + mids * 0.16;
-  const rippleSpeed = 0.36 + treb * 0.24;
-  const hueSpeed = 0.18 + centNorm * 0.3 + vol * 0.18;
-  const warpSpeed = 0.25 + drumContinuous * 0.03;
-
-  phasePulse += (0.55 + subBass * 0.9 + beatTrigger * 0.7) * dt;
-  phaseRadial += radialSpeed * dt;
+  phasePulse   += (0.60 + subBass * 1.0 + beatTrigger * 0.9) * dt;
+  phaseRadial  += radialSpeed  * dt;
   phaseAngular += angularSpeed * dt;
-  phaseRipple += rippleSpeed * dt;
-  phaseHue += hueSpeed * dt;
-  phaseWarp += warpSpeed * dt;
+  phaseRipple  += rippleSpeed  * dt;
+  phaseHue     += hueSpeed     * dt;
+  phaseWarp    += warpSpeed    * dt;
+  phaseTunnel  += tunnelSpeed  * dt;
+  phaseSpiral  += spiralSpeed  * dt;
+  phaseChrome  += chromeSpeed  * dt;
 
-  const hueCenter = (phaseHue * 0.03) % 1.0;
+  const hueCenter = (phaseHue * 0.032) % 1.0;
 
-  const ringRadii = [0.12, 0.18, 0.26, 0.36, 0.50, 0.70];
-  const ringWidths = [0.015, 0.018, 0.022, 0.025, 0.022, 0.018];
-  const ringStrengths = [1.0, 0.9, 0.8, 0.6, 0.45, 0.32];
+  // ── shockwave update ────────────────────────────────────
+  for (let i = 0; i < MAX_SHOCKWAVES; i++) {
+    const sw = shockwaves[i];
+    if (!sw.active) continue;
+    sw.r     += sw.speed * dt;
+    sw.alpha -= dt * 1.2;
+    if (sw.r > 2.5 || sw.alpha <= 0) sw.active = false;
+  }
 
-  const pixelCount = GRID_W * GRID_H;
-  const drumSegments = 18;
+  // ── kaleido segments ────────────────────────────────────
+  let kalSegs = Math.round(KALEIDO_BASE + treb * 0.7 + mids * 0.3 + beatTrigger * 1.5);
+  if (kalSegs < KALEIDO_MIN) kalSegs = KALEIDO_MIN;
+  if (kalSegs > KALEIDO_MAX) kalSegs = KALEIDO_MAX;
+  if (kalSegs % 2 !== 0)     kalSegs++;
 
-  let kaleidoSegments = Math.round(
-    KALEIDO_BASE_SEGMENTS +
-    treb * 0.6 +
-    mids * 0.3
-  );
+  const TWO_PI   = Math.PI * 2;
+  const segAngle = TWO_PI / kalSegs;
+  const kalRot   = phaseAngular * 0.38 + treb * 0.025 + subBass * 0.012;
 
-  if (kaleidoSegments < KALEIDO_MIN_SEGMENTS) kaleidoSegments = KALEIDO_MIN_SEGMENTS;
-  if (kaleidoSegments > KALEIDO_MAX_SEGMENTS) kaleidoSegments = KALEIDO_MAX_SEGMENTS;
-  if (kaleidoSegments % 2 !== 0) kaleidoSegments += 1;
+  // ── zoom / scale ────────────────────────────────────────
+  const zoomBase  = 1.0 + subBass * 0.035 + beatVisualPulse * 0.30;
+  const zoomSwing = 0.14 * Math.sin(phasePulse * 1.4);
+  const zoom      = zoomBase + zoomSwing;
 
-  const twoPi = Math.PI * 2.0;
-  const segAngle = twoPi / kaleidoSegments;
-  const kaleidoRotation = phaseAngular * 0.4 + treb * 0.03;
+  // ── wave frequencies ────────────────────────────────────
+  const radialFreq  = 2.8 + subBass * 0.40 + bass * 0.25;
+  const angularFreq = 1.8 + mids * 0.25;
+  const rippleFreq  = 4.8 + treb * 0.75;
+  const spiralFreq  = 3.0 + air  * 0.50;
 
-  const percussiveEnergy = drumContinuous;
-  const tonalEnergy = mids + treb;
-
-  let percussiveFactor = Math.min(percussiveEnergy / 10.0, 1.0);
-  let tonalFactor = Math.min(tonalEnergy / 12.0, 1.0);
-
-  let auralVibrationIntensity = 0.02 + 0.07 * percussiveFactor + 0.03 * tonalFactor;
-  if (auralVibrationIntensity > 0.14) auralVibrationIntensity = 0.14;
-
+  // ── energy factors ───────────────────────────────────────
+  const percFactor  = Math.min(drumCont / 10, 1);
+  const tonalFactor = Math.min((mids + treb) / 12, 1);
+  const auralVib    = Math.min(0.022 + 0.09 * percFactor + 0.04 * tonalFactor, 0.18);
   const auralDetail = 0.6 + 0.4 * tonalFactor;
 
+  // ── base ring configs ───────────────────────────────────
+  const ringRadii    = [0.10, 0.16, 0.24, 0.34, 0.48, 0.65, 0.85];
+  const ringWidths   = [0.012, 0.015, 0.019, 0.023, 0.021, 0.018, 0.015];
+  const ringStrengths= [1.1,   1.0,   0.9,   0.7,   0.55,  0.4,   0.28];
+
+  const auralRings = [
+    { r:0.17, w:0.013, s:0.95 },
+    { r:0.29, w:0.013, s:1.15 },
+    { r:0.41, w:0.012, s:1.05 },
+    { r:0.55, w:0.012, s:0.90 },
+    { r:0.70, w:0.011, s:0.75 },
+  ];
+
+  // ── pixel loop ───────────────────────────────────────────
+  const pixelCount = GRID_W * GRID_H;
+
   for (let idx = 0; idx < pixelCount; idx++) {
-    const rBase = R[idx];
+    const rBase = GR[idx];
 
-    let th = Theta[idx] + kaleidoRotation;
-
-    th = ((th % twoPi) + twoPi) % twoPi;
-
+    // ── kaleido fold ──────────────────────────────────────
+    let th = GTheta[idx] + kalRot;
+    th = ((th % TWO_PI) + TWO_PI) % TWO_PI;
     let folded = th % segAngle;
-    if (folded > segAngle * 0.5) {
-      folded = segAngle - folded;
-    }
-
+    if (folded > segAngle * 0.5) folded = segAngle - folded;
     const thK = folded - segAngle * 0.25;
-
     const tSin = Math.sin(thK);
     const tCos = Math.cos(thK);
 
-    const radialWarp =
-      0.08 * Math.sin(5.0 * rBase - phaseWarp * 1.2) +
-      0.06 * Math.cos(12.0 * thK + phaseWarp * 1.8) +
-      0.04 * Math.sin(8.0 * rBase + thK * 3.0 + phasePulse * 2.0);
+    // ── multi-layer warp field ────────────────────────────
+    const w1 = 0.09 * Math.sin(5.2 * rBase - phaseWarp * 1.3);
+    const w2 = 0.06 * Math.cos(13.0 * thK  + phaseWarp * 2.0);
+    const w3 = 0.05 * Math.sin(9.0  * rBase + thK * 3.5 + phasePulse * 2.2);
+    const w4 = 0.03 * Math.cos(4.0  * rBase * Math.sin(phaseSpiral + thK * 2.0));
+    const Rw = rBase * (1 + (w1 + w2 + w3 + w4) * (0.32 + drumCont * 0.035));
 
-    const Rw = rBase * (1.0 + radialWarp * (0.3 + drumContinuous * 0.03));
+    // ── tunnel depth warp ─────────────────────────────────
+    const tunnelPinch = 1.0 + 0.18 * Math.sin(phaseTunnel * 0.7 + rBase * 3.5)
+                             * (0.4 + subBass * 0.06 + beatTrigger * 0.3);
+    const Rz = Rw * zoom * tunnelPinch;
 
-    const Rz = Rw * zoom;
-
-    const waveRadial = Math.sin(radialFreq * Rz - phaseRadial);
-    const angleMix = tSin * 0.5 + tCos * 0.5;
+    // ── wave composites ───────────────────────────────────
+    const waveRadial  = Math.sin(radialFreq * Rz - phaseRadial);
+    const angleMix    = tSin * 0.5 + tCos * 0.5;
     const waveAngular = Math.sin(angularFreq * angleMix + phaseAngular);
-    const waveRipple = Math.sin(rippleFreq * Rz + phaseRipple);
+    const waveRipple  = Math.sin(rippleFreq  * Rz + phaseRipple);
 
-    let combo = waveRadial * 0.3 + waveAngular * 0.3 + waveRipple * 0.4;
+    // ── spiral arms ───────────────────────────────────────
+    const spiralArm   = Math.sin(spiralFreq * Rz + thK * 4.0 - phaseSpiral * 2.8)
+                       * (0.3 + mids * 0.04 + treb * 0.03);
 
+    // ── chrome shimmer ────────────────────────────────────
+    const chrome1 = Math.sin(phaseChrome * 2.2 + rBase * 8.0 + thK * 6.0);
+    const chrome2 = Math.cos(phaseChrome * 3.1 + rBase * 5.0 - thK * 4.0);
+    const chromeShimmer = (chrome1 * chrome2) * (0.12 + air * 0.04 + treb * 0.03);
+
+    let combo = waveRadial * 0.28 + waveAngular * 0.28 + waveRipple * 0.32 + spiralArm * 0.12;
+
+    // ── hue calculation ───────────────────────────────────
     let hue = hueCenter
-      + (0.22 * tSin + 0.22 * tCos) * 0.25
-      + combo * 0.02
-      + centNorm * 0.17
-      + beatVisualPulse * 0.08;
+      + (0.22 * tSin + 0.22 * tCos) * 0.28
+      + combo  * 0.025
+      + centNorm * 0.20
+      + beatVisualPulse * 0.10
+      + chromeShimmer * 0.06;
+    hue = (hue + AP.hueOffset) % 1.0;
+    if (hue < 0) hue += 1.0;
 
-    hue = (hue + paletteHueOffset) % 1.0;
+    // ── saturation ───────────────────────────────────────
+    const motionE = Math.min(Math.max(Math.abs(combo) * (0.32 + vol * 0.20), 0.28), 1.0);
+    let sat = motionE;
 
-    const motionEnergy = Math.min(Math.max(Math.abs(combo) * (0.3 + vol * 0.17), 0.25), 1.0);
-    let sat = motionEnergy;
+    // ── base value / brightness ───────────────────────────
+    let val = 0.62 + vol * 0.30 - Rz * 0.20 + Math.abs(waveRadial) * 0.18
+            + chromeShimmer * 0.25;
+    val = Math.max(0, Math.min(val, 1.0));
 
-    let val = 0.6 + vol * 0.28 - Rz * 0.22 + Math.abs(waveRadial) * 0.16;
-    if (val < 0.0) val = 0.0;
-    if (val > 1.0) val = 1.0;
-
-    let totalRingMask = 0.0;
-
+    // ── base ring system ──────────────────────────────────
+    let totalRing = 0;
     for (let i = 0; i < ringRadii.length; i++) {
-      const baseRadius = ringRadii[i];
-
-      const hitScale = 0.05 + 0.06 * beatVisualPulse;
-      const ringRadius =
-        baseRadius +
-        0.025 * subBass +
-        hitScale +
-        0.03 * bass +
-        0.012 * (i === 0 ? beatVisualPulse : 0);
-
-      const wobbleFreq = 6 + i * 2;
-      const wobbleAmp = 0.02 + 0.02 * beatTrigger;
-      const ringWobble = wobbleAmp *
-        Math.sin(thK * wobbleFreq + phaseAngular * (1 + i * 0.45));
-      const ringRadiusField = ringRadius + ringWobble;
-
-      const widthBase = ringWidths[i] + 0.012 * vol + 0.008 * beatTrigger;
-      const ringWidth = Math.max(widthBase - 0.003 * beatVisualPulse, 0.008);
-      const diff = rBase - ringRadiusField;
-      const ringMask = Math.exp(-(diff * diff) / (2.0 * ringWidth * ringWidth));
-
-      totalRingMask += ringMask * ringStrengths[i];
+      const hitScale  = 0.055 + 0.07 * beatVisualPulse;
+      const ringR     = ringRadii[i]
+                       + 0.027 * subBass + hitScale + 0.032 * bass
+                       + 0.014 * (i === 0 ? beatVisualPulse : 0);
+      const wobFreq   = 6 + i * 2;
+      const wobAmp    = 0.022 + 0.024 * beatTrigger;
+      const ringWob   = wobAmp * Math.sin(thK * wobFreq + phaseAngular * (1 + i * 0.5));
+      const rField    = ringR + ringWob;
+      const wBase     = ringWidths[i] + 0.013 * vol + 0.009 * beatTrigger;
+      const rw        = Math.max(wBase - 0.003 * beatVisualPulse, 0.007);
+      const diff      = rBase - rField;
+      const rm        = Math.exp(-(diff * diff) / (2 * rw * rw));
+      totalRing += rm * ringStrengths[i];
     }
 
-    const auralRingConfigs = [
-      { baseRadius: 0.18, baseWidth: 0.014, strength: 0.9 },
-      { baseRadius: 0.30, baseWidth: 0.014, strength: 1.1 },
-      { baseRadius: 0.42, baseWidth: 0.013, strength: 1.0 },
-      { baseRadius: 0.56, baseWidth: 0.013, strength: 0.85 },
-      { baseRadius: 0.70, baseWidth: 0.012, strength: 0.7 }
-    ];
-
-    for (let i = 0; i < auralRingConfigs.length; i++) {
-      const cfg = auralRingConfigs[i];
-
-      const radialDrift = auralVibrationIntensity * (0.5 + i * 0.18);
-
-      const onsetBoost =
-        0.006 * beatTrigger +
-        0.004 * beatVisualPulse;
-
-      const localRadius =
-        cfg.baseRadius +
-        radialDrift * (0.4 + 0.6 * Math.sin(phasePulse * (2.4 + i * 0.3) + thK * (9 + i * 3))) +
-        onsetBoost;
-
-      const localWidth = cfg.baseWidth * (0.8 + 0.7 * auralDetail);
-
-      const diff = rBase - localRadius;
-      const ringMask = Math.exp(-(diff * diff) / (2.0 * localWidth * localWidth));
-
-      const microVibe = 0.4 + 1.6 * auralVibrationIntensity;
-      const shimmer = 0.25 + 0.75 * tonalFactor;
-
-      const modulation =
-        1.0 +
-        microVibe *
-        (0.5 + 0.5 * Math.sin(thK * (14 + i * 4) + phasePulse * (3.0 + i * 0.4))) *
-        shimmer;
-
-      const ringContribution = ringMask * cfg.strength * modulation;
-
-      totalRingMask += ringContribution;
-
-      val += ringContribution * 0.55;
-      sat += ringContribution * 0.22;
+    // ── aural rings ───────────────────────────────────────
+    for (let i = 0; i < auralRings.length; i++) {
+      const cfg       = auralRings[i];
+      const drift     = auralVib * (0.5 + i * 0.2);
+      const boost     = 0.007 * beatTrigger + 0.005 * beatVisualPulse;
+      const localR    = cfg.r + drift * (0.4 + 0.6 * Math.sin(phasePulse * (2.5 + i * 0.35) + thK * (9 + i * 3))) + boost;
+      const localW    = cfg.w * (0.85 + 0.75 * auralDetail);
+      const diff      = rBase - localR;
+      const rm        = Math.exp(-(diff * diff) / (2 * localW * localW));
+      const mv        = 0.45 + 1.8 * auralVib;
+      const shimmerL  = 0.25 + 0.75 * tonalFactor;
+      const mod       = 1 + mv * (0.5 + 0.5 * Math.sin(thK * (15 + i * 4) + phasePulse * (3.2 + i * 0.45))) * shimmerL;
+      const contrib   = rm * cfg.s * mod;
+      totalRing += contrib;
+      val += contrib * 0.60;
+      sat += contrib * 0.25;
     }
 
-    const beatRingRadiusBase = 0.22 + 0.16 * beatVisualPulse;
-    const beatRingWidth = 0.016 + 0.007 * beatTrigger;
-    const beatDiff = rBase - beatRingRadiusBase;
-    const beatRingMask = Math.exp(-(beatDiff * beatDiff) / (2.0 * beatRingWidth * beatRingWidth)) *
-      (0.4 + 0.6 * beatTrigger);
+    // ── shockwave rings ───────────────────────────────────
+    for (let i = 0; i < MAX_SHOCKWAVES; i++) {
+      const sw = shockwaves[i];
+      if (!sw.active) continue;
+      const diff  = rBase - sw.r;
+      const rm    = Math.exp(-(diff * diff) / (2 * sw.width * sw.width)) * sw.alpha;
+      totalRing  += rm * 1.4;
+      val        += rm * 1.0;
+      sat        += rm * 0.45;
+      hue         = (hue + rm * 0.12 + sw.hue * rm * 0.08) % 1.0;
+    }
 
-    totalRingMask += beatRingMask;
-    val += beatRingMask * 0.85;
-    sat += beatRingMask * 0.35;
-    hue = (hue + beatRingMask * 0.08) % 1.0;
+    // ── beat ring ─────────────────────────────────────────
+    const beatRingR    = 0.24 + 0.18 * beatVisualPulse;
+    const beatRingW    = 0.018 + 0.009 * beatTrigger;
+    const bdiff        = rBase - beatRingR;
+    const bRm          = Math.exp(-(bdiff * bdiff) / (2 * beatRingW * beatRingW))
+                        * (0.45 + 0.55 * beatTrigger);
+    totalRing += bRm;
+    val       += bRm * 1.0;
+    sat       += bRm * 0.40;
+    hue        = (hue + bRm * 0.10) % 1.0;
 
-    if (totalRingMask > 4.0) totalRingMask = 4.0;
+    // ── pulse wave ────────────────────────────────────────
+    const pw   = Math.sin(7.5 * Rz + phasePulse * 9.0);
+    const pm   = Math.exp(-((pw - 1) * (pw - 1)) / 0.4) * beatTrigger * 0.4;
+    totalRing += pm;
 
-    const pulseWave = Math.sin(7.0 * Rz + phasePulse * 8.2);
-    const pulseMask = Math.exp(-((pulseWave - 1) * (pulseWave - 1)) / 0.45) *
-      beatTrigger * 0.35;
+    // ── explosion flash ───────────────────────────────────
+    const expM = Math.exp(-rBase * 9.0) * beatTrigger * 0.85;
+    totalRing += expM;
 
-    const explosionStrength = beatTrigger * 0.8;
-    const explosionMask = Math.exp(-rBase * 8.5) * explosionStrength;
+    // ── drum spokes ───────────────────────────────────────
+    const spoke     = Math.max(Math.cos(thK * 18 + phaseAngular * 2.6), 0)
+                     * drumCont * 0.18 * Math.exp(-rBase * 2.2);
+    val  += spoke * 0.45;
+    sat  += spoke * 0.14;
+    totalRing += spoke * 0.4;
 
-    totalRingMask += pulseMask + explosionMask;
+    // ── high-freq sparkle ─────────────────────────────────
+    const sparkle = Math.pow(Math.max(Math.sin(thK * 31 + phaseChrome * 5.0 + rBase * 12), 0), 8)
+                   * (air * 0.08 + treb * 0.05);
+    val  += sparkle * 1.2;
+    sat  += sparkle * 0.30;
+    totalRing += sparkle * 0.5;
 
-    const spokePattern = Math.cos(thK * drumSegments + phaseAngular * 2.4);
-    const spokeMask = Math.max(spokePattern, 0.0) * drumContinuous * 0.16;
-    const spokeFalloff = Math.exp(-rBase * 2.0);
+    // ── spiral glow layer ─────────────────────────────────
+    const spiralGlow = Math.exp(-Math.abs(Math.sin(thK * 6 - phaseSpiral * 1.5 + rBase * 5)) * 6)
+                      * (0.08 + mids * 0.025);
+    val  += spiralGlow * 0.6;
+    sat  += spiralGlow * 0.15;
 
-    const drumSpokes = spokeMask * spokeFalloff;
-    val += drumSpokes * 0.4;
-    sat += drumSpokes * 0.12;
-    totalRingMask += drumSpokes * 0.35;
+    // ── tunnel glow ───────────────────────────────────────
+    const tunnel = 0.28 * Math.exp(-Rw * 1.15) * (0.65 + vol * 0.28 + drumCont * 0.12);
+    val      += tunnel;
+    totalRing += tunnel * 0.35;
 
-    const tunnel = 0.25 * Math.exp(-Rw * 1.2) * (0.6 + vol * 0.25 + drumContinuous * 0.1);
-    val += tunnel;
-    totalRingMask += tunnel * 0.3;
+    // ── clamp totalRing ───────────────────────────────────
+    if (totalRing > 5.0) totalRing = 5.0;
 
-    const hueShift = totalRingMask * 0.09 * paletteHueShiftScale;
-    hue = (hue + hueShift) % 1.0;
+    // ── hue shift from rings ──────────────────────────────
+    hue = (hue + totalRing * 0.10 * AP.hueShiftScale) % 1.0;
 
-    val = Math.min(val + totalRingMask * 0.8 + paletteValBoost, 1.8);
+    // ── final brightness ──────────────────────────────────
+    val = Math.min(val + totalRing * 0.85 + AP.valBoost, 2.0);
 
-    const centerGlow = Math.exp(-rBase * 4.4) *
-      (0.32 + vol * 0.2 + beatTrigger * 0.6 + drumContinuous * 0.06);
-    val = Math.min(val + centerGlow, 1.9);
+    // ── center glow ───────────────────────────────────────
+    const cGlow = Math.exp(-rBase * 4.6)
+                 * (0.35 + vol * 0.22 + beatTrigger * 0.70 + drumCont * 0.07);
+    val = Math.min(val + cGlow, 2.0);
 
-    let vClamped = Math.max(0.0, Math.min(val, 1.0));
-    sat = Math.pow(Math.min(Math.max(sat, 0.0), 1.0), paletteSatPower);
+    // ── clamp + HSV → RGB ─────────────────────────────────
+    const vC  = Math.max(0, Math.min(val, 1.0));
+    const sC  = Math.pow(Math.max(0, Math.min(sat, 1.0)), AP.satPower);
+    const [r, g, b] = hsvToRgb(hue < 0 ? hue + 1 : hue % 1.0, sC, vC);
 
-    const [rr, gg, bb] = hsvToRgb(hue, sat, vClamped);
-
-    const pxIndex = idx * 4;
-    gridPixels[pxIndex + 0] = Math.floor(rr * 255);
-    gridPixels[pxIndex + 1] = Math.floor(gg * 255);
-    gridPixels[pxIndex + 2] = Math.floor(bb * 255);
-    gridPixels[pxIndex + 3] = 255;
+    const px = idx * 4;
+    gridPixels[px]     = r * 255 | 0;
+    gridPixels[px + 1] = g * 255 | 0;
+    gridPixels[px + 2] = b * 255 | 0;
+    gridPixels[px + 3] = 255;
   }
 
+  // ── blit pixel grid → screen ─────────────────────────────
   gridCtx.putImageData(gridImageData, 0, 0);
-  mainCtx.drawImage(gridCanvas, 0, 0, SCREEN_W, SCREEN_H);
 
-  drawOverlay(mainCtx);
-}
+  // ── bloom pass (canvas blur + additive overlay) ───────────
+  const bloomStr = 0.05 + vol * 0.08 + beatTrigger * 0.18 + subBass * 0.02;
+  if (bloomStr > 0.03) {
+    bloomCtx.clearRect(0, 0, SCREEN_W, SCREEN_H);
+    bloomCtx.filter = `blur(${Math.round(3 + beatTrigger * 8 + subBass * 1.5)}px)`;
+    bloomCtx.drawImage(gridCanvas, 0, 0, SCREEN_W, SCREEN_H);
+    bloomCtx.filter = "none";
 
-// draws simple beat flash on top
-function drawBeatFlash(ctx) {
-  let strength = beatTrigger * 2.0 + beatEnergy * 0.08;
-  strength = Math.max(0.0, Math.min(strength, 10.0));
-  if (strength <= 0.01) return;
-
-  const alpha = Math.max(0, Math.min(Math.floor(strength * 22.0), 220));
-  if (alpha <= 0) return;
-
-  ctx.save();
-  ctx.lineWidth = 3 + strength * 1.4;
-  ctx.strokeStyle = `rgba(255,255,255,${alpha / 255})`;
-  ctx.strokeRect(0, 0, SCREEN_W, SCREEN_H);
-
-  const ringCount = 3;
-  for (let i = 0; i < ringCount; i++) {
-    const t = (beatPhase + i / ringCount) % 1.0;
-    const radius = Math.min(SCREEN_W, SCREEN_H) * (0.2 + 0.7 * t);
-    const localAlpha = (alpha / 255) * (1.0 - t) * 0.6;
-
-    ctx.beginPath();
-    ctx.lineWidth = 1.5 + 3.0 * (1.0 - t) * strength * 0.1;
-    ctx.strokeStyle = `rgba(255,255,255,${localAlpha})`;
-    ctx.arc(SCREEN_W * 0.5, SCREEN_H * 0.5, radius, 0, Math.PI * 2);
-    ctx.stroke();
+    mainCtx.drawImage(gridCanvas, 0, 0, SCREEN_W, SCREEN_H);
+    mainCtx.save();
+    mainCtx.globalCompositeOperation = "screen";
+    mainCtx.globalAlpha = Math.min(bloomStr, 0.55);
+    mainCtx.drawImage(bloomCanvas, 0, 0);
+    mainCtx.restore();
+  } else {
+    mainCtx.drawImage(gridCanvas, 0, 0, SCREEN_W, SCREEN_H);
   }
 
-  ctx.restore();
+  // ── canvas-space overlay layers ───────────────────────────
+  drawCanvasOverlay(mainCtx, {
+    vol, subBass, bass, midBass, mids, treb, air,
+    beatTrigger, beatVisualPulse, beatPhase, drumCont, centNorm,
+    AP,
+  });
 }
 
-function drawOverlay(ctx) {
-  drawBeatFlash(ctx);
+// ── canvas overlay (beat flash, chrome ring, glow corona) ──
+function drawCanvasOverlay(ctx, f) {
+  const cx = SCREEN_W * 0.5;
+  const cy = SCREEN_H * 0.5;
+  const minDim = Math.min(SCREEN_W, SCREEN_H);
+
+  // ── beat flash border ─────────────────────────────────────
+  let flashStr = f.beatTrigger * 2.0 + f.beatEnergy * 0.08;
+  flashStr = Math.max(0, Math.min(flashStr, 10));
+  if (flashStr > 0.02) {
+    const alpha = Math.min(flashStr * 25, 220) / 255;
+    ctx.save();
+    ctx.lineWidth   = 3 + flashStr * 1.6;
+    ctx.strokeStyle = `rgba(255,255,255,${alpha})`;
+    ctx.strokeRect(0, 0, SCREEN_W, SCREEN_H);
+
+    for (let i = 0; i < 3; i++) {
+      const t       = (beatPhase + i / 3) % 1.0;
+      const radius  = minDim * (0.2 + 0.7 * t);
+      const lAlpha  = alpha * (1 - t) * 0.65;
+      ctx.beginPath();
+      ctx.lineWidth   = 1.8 + 3.5 * (1 - t) * flashStr * 0.10;
+      ctx.strokeStyle = `rgba(255,255,255,${lAlpha})`;
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // ── chrome / glow corona ring on beat ─────────────────────
+  if (f.beatTrigger > 0.05) {
+    const r1 = minDim * (0.35 + f.beatVisualPulse * 0.22);
+    const grd = ctx.createRadialGradient(cx, cy, r1 * 0.88, cx, cy, r1 * 1.12);
+    const [rC, gC, bC] = hsvToRgb(
+      (phaseHue * 0.032 + f.AP.hueOffset) % 1.0, 0.9, 1.0
+    );
+    const cStr = `rgba(${rC*255|0},${gC*255|0},${bC*255|0},`;
+    grd.addColorStop(0,   cStr + "0)");
+    grd.addColorStop(0.4, cStr + (f.beatTrigger * 0.35).toFixed(3) + ")");
+    grd.addColorStop(0.6, cStr + (f.beatTrigger * 0.35).toFixed(3) + ")");
+    grd.addColorStop(1,   cStr + "0)");
+
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    ctx.beginPath();
+    ctx.arc(cx, cy, r1, 0, Math.PI * 2);
+    ctx.lineWidth   = minDim * 0.055;
+    ctx.strokeStyle = grd;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // ── sub-bass radial bloom ─────────────────────────────────
+  if (f.subBass > 0.5) {
+    const sr  = Math.min(f.subBass / 10, 1.0);
+    const grd = ctx.createRadialGradient(cx, cy, 0, cx, cy, minDim * 0.5);
+    const [rS, gS, bS] = hsvToRgb((f.AP.hueOffset + 0.02) % 1, 1.0, 1.0);
+    grd.addColorStop(0,   `rgba(${rS*255|0},${gS*255|0},${bS*255|0},${(sr * 0.22).toFixed(3)})`);
+    grd.addColorStop(1,   `rgba(${rS*255|0},${gS*255|0},${bS*255|0},0)`);
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    ctx.fillStyle = grd;
+    ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+    ctx.restore();
+  }
+
+  // ── high-freq sparkles on canvas ──────────────────────────
+  if (f.treb > 1.5 || f.air > 0.8) {
+    const cnt = Math.floor((f.treb + f.air) * 2.5);
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    for (let i = 0; i < cnt; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const rad = minDim * (0.1 + Math.random() * 0.45);
+      const sx  = cx + Math.cos(ang) * rad;
+      const sy  = cy + Math.sin(ang) * rad;
+      const sz  = 1.5 + Math.random() * 3.0 * (f.treb / 8);
+      const [rT, gT, bT] = hsvToRgb(
+        (phaseHue * 0.032 + 0.5 + f.air * 0.1) % 1.0, 0.6, 1.0
+      );
+      const grd2 = ctx.createRadialGradient(sx, sy, 0, sx, sy, sz * 4);
+      grd2.addColorStop(0, `rgba(${rT*255|0},${gT*255|0},${bT*255|0},0.85)`);
+      grd2.addColorStop(1, `rgba(${rT*255|0},${gT*255|0},${bT*255|0},0)`);
+      ctx.fillStyle = grd2;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sz * 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
 }
 
-// the animation loop
+// ── animation loop ─────────────────────────────────────────
 let lastTime = performance.now();
 
 function frameLoop() {
-  const now = performance.now();
-  let rawDt = (now - lastTime) / 1000.0;
-  lastTime = now;
-
-  rawDt = Math.max(0.0, Math.min(rawDt, 0.05));
+  const now   = performance.now();
+  let rawDt   = (now - lastTime) / 1000;
+  lastTime    = now;
+  rawDt       = Math.max(0, Math.min(rawDt, 0.05));
 
   dtHistory[dtIndex] = rawDt;
   dtIndex = (dtIndex + 1) % dtHistory.length;
-
-  let dt = 0.0;
+  let dt = 0;
   for (let i = 0; i < dtHistory.length; i++) dt += dtHistory[i];
   dt /= dtHistory.length;
 
-  if ((now - lastBlockTime) / 1000.0 > 0.7) {
-    audioVolume *= 0.95;
-  }
+  if ((now - lastBlockTime) / 1000 > 0.7) audioVolume *= 0.95;
 
   updateAudioFeatures();
   renderFrame(dt);
-
   requestAnimationFrame(frameLoop);
 }
 
-// audio device selection helper
+// ── device select helper ───────────────────────────────────
 async function populateDevices() {
-  const select = document.getElementById("deviceSelect");
-  const status = document.getElementById("status");
+  const select   = document.getElementById("deviceSelect");
+  const status   = document.getElementById("status");
   const startBtn = document.getElementById("startBtn");
 
   try {
     await navigator.mediaDevices.getUserMedia({ audio: true });
     const devices = await navigator.mediaDevices.enumerateDevices();
-    const inputs = devices.filter(d => d.kind === "audioinput");
+    const inputs  = devices.filter(d => d.kind === "audioinput");
 
     select.innerHTML = "";
-
-    inputs.forEach((d, index) => {
-      const opt = document.createElement("option");
-      opt.value = d.deviceId;
-      opt.textContent = d.label || `Input ${index + 1}`;
+    inputs.forEach((d, i) => {
+      const opt       = document.createElement("option");
+      opt.value       = d.deviceId;
+      opt.textContent = d.label || `Input ${i + 1}`;
       select.appendChild(opt);
     });
 
     if (inputs.length === 0) {
-      status.textContent = "No audio input devices found";
-      startBtn.disabled = true;
+      status.textContent  = "No audio input devices found";
+      startBtn.disabled   = true;
     } else {
       status.textContent = "Pick BlackHole 2ch here for Spotify routing";
-      startBtn.disabled = false;
+      startBtn.disabled  = false;
     }
   } catch (err) {
     console.error(err);
     status.textContent = "Permission denied for microphone";
-    startBtn.disabled = true;
+    startBtn.disabled  = true;
   }
 }
 
+// ── startup ────────────────────────────────────────────────
 window.addEventListener("load", () => {
   const startBtn = document.getElementById("startBtn");
-  const select = document.getElementById("deviceSelect");
-  const status = document.getElementById("status");
+  const select   = document.getElementById("deviceSelect");
+  const status   = document.getElementById("status");
 
   populateDevices();
   resizeCanvas();
 
   startBtn.addEventListener("click", async () => {
-    startBtn.disabled = true;
-    status.textContent = `Visualizer running - Palette: ${currentPalette.name}`;
-
+    startBtn.disabled  = true;
+    status.textContent = `Visualizer running — Palette: ${currentPalette.name}`;
     try {
-      const deviceId = select.value || undefined;
-      await initAudio(deviceId);
+      await initAudio(select.value || undefined);
       lastTime = performance.now();
       frameLoop();
     } catch (err) {
       console.error(err);
-      status.textContent = "Error starting audio, see console";
-      startBtn.disabled = false;
+      status.textContent = "Error starting audio — see console";
+      startBtn.disabled  = false;
     }
   });
 });
 
-// number keys let you swap palettes
+// ── keyboard palette switching (1–8) ───────────────────────
 window.addEventListener("keydown", (e) => {
-  if (e.key >= "1" && e.key <= "6") {
-    const index = parseInt(e.key, 10) - 1;
-    if (index >= 0 && index < PALETTES.length) {
-      startPaletteTransition(index);
-      autoPaletteTimer = 0.0;
+  if (e.key >= "1" && e.key <= "8") {
+    const idx = parseInt(e.key, 10) - 1;
+    if (idx < PALETTES.length) {
+      startPaletteTransition(idx);
+      autoPaletteTimer = 0;
       const status = document.getElementById("status");
-      if (status) {
-        status.textContent = `Visualizer running - Palette: ${PALETTES[index].name}`;
-      }
+      if (status) status.textContent = `Visualizer running — Palette: ${PALETTES[idx].name}`;
     }
   }
 });

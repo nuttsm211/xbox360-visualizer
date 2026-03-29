@@ -2,52 +2,79 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Xbox 360 Audio Visualizer</title>
+  <title>Psychedelic Audio Visualizer</title>
   <style>
+    *, *::before, *::after { box-sizing: border-box; }
+
     html, body {
       margin: 0;
       padding: 0;
-      background: black;
+      background: #000;
       overflow: hidden;
+      width: 100%;
+      height: 100%;
     }
+
     canvas {
       display: block;
+      position: fixed;
+      top: 0; left: 0;
     }
+
     #hud {
       position: fixed;
-      top: 8px;
-      left: 10px;
-      color: #ddd;
-      font-family: system-ui, sans-serif;
-      font-size: 13px;
-      background: rgba(0,0,0,0.6);
-      padding: 6px 10px;
-      border-radius: 5px;
+      top: 10px;
+      left: 12px;
+      color: #e0e0e0;
+      font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+      font-size: 12px;
+      background: rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      padding: 7px 12px;
+      border-radius: 7px;
+      border: 1px solid rgba(255,255,255,0.08);
       display: flex;
-      gap: 6px;
+      gap: 8px;
       align-items: center;
-      z-index: 10;
+      z-index: 100;
     }
+
     #deviceSelect {
       background: #111;
-      color: #eee;
-      border: 1px solid #555;
-      border-radius: 3px;
-      padding: 2px 4px;
-      font-size: 12px;
+      color: #ddd;
+      border: 1px solid #444;
+      border-radius: 4px;
+      padding: 2px 5px;
+      font-size: 11px;
+      font-family: inherit;
     }
+
     #startBtn {
-      background: #1db954;
+      background: linear-gradient(135deg, #1db954, #17a347);
       color: #fff;
       border: none;
-      border-radius: 3px;
-      padding: 3px 8px;
-      font-size: 12px;
+      border-radius: 4px;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-family: inherit;
       cursor: pointer;
+      transition: opacity 0.2s;
     }
+
     #startBtn:disabled {
-      opacity: 0.4;
+      opacity: 0.35;
       cursor: default;
+    }
+
+    #status {
+      margin-left: 2px;
+      opacity: 0.75;
+      font-size: 11px;
+      max-width: 260px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
   </style>
 </head>
@@ -56,11 +83,11 @@
   <div id="hud">
     <span>Input:</span>
     <select id="deviceSelect"></select>
-    <button id="startBtn">Start visualizer</button>
-    <span id="status" style="margin-left:4px; opacity:0.8;">Select "BlackHole 2ch" here</span>
+    <button id="startBtn">Start</button>
+    <span id="status">Select "BlackHole 2ch" for system audio</span>
   </div>
 
-  <canvas id="mainCanvas" width="1280" height="720"></canvas>
+  <canvas id="mainCanvas"></canvas>
 
   <script src="xbox360_viz.js"></script>
 </body>
